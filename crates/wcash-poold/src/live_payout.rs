@@ -53,6 +53,11 @@ pub(crate) const ZCASH_NU6_3_BRANCH_ID: &str = "37a5165b";
 const ZCASH_NU7_BRANCH_ID: &str = "77190ad9";
 // The Zcash Mainnet schedule is independent of Wcash's child acceptance height.
 const ZCASH_MAINNET_NU7_ACTIVATION_HEIGHT: u32 = 3_543_405;
+// ZIP 280 Mainnet schedule; this selects read-only authority, not payout signing.
+// Zebra 8.0.1 ffb797028f9559fe330ee87f40d23068174cd834:
+// zebra-chain/src/parameters/{constants.rs,network_upgrade.rs}.
+const ZCASH_NU8_BRANCH_ID: &str = "42e13092";
+const ZCASH_MAINNET_NU8_ACTIVATION_HEIGHT: u32 = 3_685_000;
 const WALLET_OBSERVATION_DOMAIN: &[u8] = b"ZECWEC-ZALLET-OBSERVATION-V2\0";
 const OBSERVATION_VALIDITY_SECS: u64 = 4 * 60;
 const MAX_COOKIE_BYTES: u64 = 1_024;
@@ -1157,7 +1162,9 @@ fn expected_branch(chain: Chain) -> &'static str {
 }
 
 fn zcash_mainnet_branch_at(height: u32) -> &'static str {
-    if height >= ZCASH_MAINNET_NU7_ACTIVATION_HEIGHT {
+    if height >= ZCASH_MAINNET_NU8_ACTIVATION_HEIGHT {
+        ZCASH_NU8_BRANCH_ID
+    } else if height >= ZCASH_MAINNET_NU7_ACTIVATION_HEIGHT {
         ZCASH_NU7_BRANCH_ID
     } else {
         ZCASH_NU6_3_BRANCH_ID
@@ -2043,6 +2050,84 @@ mod tests {
             (3_543_406, TRANSACTION, "77190ad9", "77190ad9"),
             (3_543_404, TIP, "37a5165b", "77190ad9"),
             (3_543_403, earlier_tip, "37a5165b", "37a5165b"),
+        ];
+        let mut steps = Vec::new();
+        for (height, tip, current, next) in observations {
+            steps.extend(mainnet_zcash_tip_steps(height, tip, current, next));
+        }
+        let rpc = Arc::new(ScriptedRpc::new(steps));
+        let selected = authority(Chain::Zcash, Arc::clone(&rpc)).with_mainnet_network();
+        for (height, hash, _, _) in observations {
+            assert_eq!(
+                selected.preflight_probe().await,
+                Ok(VerifiedTip { hash, height }),
+            );
+        }
+        rpc.assert_drained();
+    }
+
+    #[tokio::test]
+    async fn mainnet_zcash_preflight_accepts_exact_nu8_boundary_branches() {
+        for (height, current, next) in [
+            (3_684_998, "77190ad9", "77190ad9"),
+            (3_684_999, "77190ad9", "42e13092"),
+            (3_685_000, "42e13092", "42e13092"),
+            (3_685_001, "42e13092", "42e13092"),
+            (4_000_000, "42e13092", "42e13092"),
+        ] {
+            let rpc = Arc::new(ScriptedRpc::new(mainnet_zcash_tip_steps(
+                height, TIP, current, next,
+            )));
+            let selected = authority(Chain::Zcash, Arc::clone(&rpc)).with_mainnet_network();
+            assert_eq!(
+                selected.preflight_probe().await,
+                Ok(VerifiedTip { hash: TIP, height }),
+                "height {height}",
+            );
+            // Only chain info, genesis and direct-tip reads are scripted.
+            // Wallet, transaction and submission RPCs are never permitted.
+            rpc.assert_drained();
+        }
+    }
+
+    #[tokio::test]
+    async fn mainnet_zcash_preflight_rejects_inexact_nu8_branch_pairs() {
+        for (height, current, next) in [
+            (3_684_998, "42e13092", "42e13092"),
+            (3_684_998, "77190ad9", "42e13092"),
+            (3_684_999, "42e13092", "42e13092"),
+            (3_684_999, "77190ad9", "77190ad9"),
+            (3_685_000, "77190ad9", "42e13092"),
+            (3_685_000, "42e13092", "77190ad9"),
+            (3_685_001, "77190ad9", "77190ad9"),
+            (3_685_000, "37a5165b", "42e13092"),
+            (3_685_000, "deadbeef", "42e13092"),
+            (3_685_000, "42e13092", "deadbeef"),
+            (3_685_000, "42E13092", "42e13092"),
+            (3_685_000, "42e13092", "d9c6a7ee"),
+        ] {
+            let mut steps = mainnet_zcash_tip_steps(height, TIP, current, next);
+            steps.truncate(1);
+            let rpc = Arc::new(ScriptedRpc::new(steps));
+            let selected = authority(Chain::Zcash, Arc::clone(&rpc)).with_mainnet_network();
+            assert_eq!(
+                selected.preflight_probe().await,
+                Err(ObservationFailure::Invariant),
+                "height {height}, current {current}, next {next}",
+            );
+            rpc.assert_drained();
+        }
+    }
+
+    #[tokio::test]
+    async fn mainnet_zcash_authority_tracks_reorgs_across_nu8() {
+        let earlier_tip = [0x88; 32];
+        let observations = [
+            (3_684_999, TIP, "77190ad9", "42e13092"),
+            (3_685_000, BLOCK, "42e13092", "42e13092"),
+            (3_685_001, TRANSACTION, "42e13092", "42e13092"),
+            (3_684_999, TIP, "77190ad9", "42e13092"),
+            (3_684_998, earlier_tip, "77190ad9", "77190ad9"),
         ];
         let mut steps = Vec::new();
         for (height, tip, current, next) in observations {
