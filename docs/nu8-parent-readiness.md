@@ -25,7 +25,7 @@ Focused Linux validation (one job, existing qualified toolchain):
 
 ```sh
 cargo +1.100.0 test --release --locked --offline --jobs 1 \
-  --target x86_64-unknown-linux-gnu -p wcash-poold --lib -- \
+  --target x86_64-unknown-linux-gnu -p wcash-poold --bin wcash-poold -- \
   live_payout::tests::mainnet_zcash_ \
   config::tests::mainnet_accepts_explicit_wcash_only_automatic_payout \
   --test-threads=1
