@@ -1121,6 +1121,18 @@ policy_version = 1
         assert_eq!(loaded.payout_change_hold_secs, 0);
         assert_eq!(payout.chains, vec![AutomaticPayoutChain::Wcash]);
         assert_eq!(payout.wcash_opening_pool_equity_zat, 123);
+
+        for chains in [r#"["zcash"]"#, r#"["wcash", "zcash"]"#] {
+            let unsupported = mainnet.replace(
+                r#"automatic_payout_chains = ["wcash"]"#,
+                &format!("automatic_payout_chains = {chains}"),
+            );
+            write_path(&path, unsupported.as_bytes(), 0o600);
+            assert!(matches!(
+                RuntimeConfig::load(&path),
+                Err(ConfigError::InvalidPolicy)
+            ));
+        }
     }
 
     #[test]
